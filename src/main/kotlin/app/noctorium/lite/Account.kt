@@ -41,6 +41,8 @@ object Account : Player.Listener {
 
     val signedIn: Boolean get() = token != null
     val name: String get() = prefs.getString("name", null).orEmpty()
+    /** For a room to know who this is by. */
+    val roomToken: String? get() = token
     private val token: String? get() = prefs.getString("token", null)
     val avatarUrl: String? get() = prefs.getString("avatar", null)
     var email = ""; private set
@@ -50,6 +52,11 @@ object Account : Player.Listener {
     var telegramCodes = false; private set
     var discordLinked = false; private set
     var telegramLinked = false; private set
+    /** What people find the account by; none from a service from before usernames. */
+    var username: String? = null; private set
+    var isPrivate = false; private set
+    /** How many friends, followers and following there are. */
+    var people = emptyMap<String, Int>(); private set
     var streams = 0; private set
     var code: String? = null; private set
     var url: String? = null; private set
@@ -75,7 +82,7 @@ object Account : Player.Listener {
         Http.send("${serverFor(path)}$path", jpeg ?: body?.toByteArray(), headers)
     }.getOrNull()
 
-    private fun refresh() = Thread {
+    fun refresh() = Thread {
         val me = call("/api/auth/me")
         if (me?.first == 401) {
             main.post { signOut("Your Noctorium sign-in ran out. Sign in again.") }
@@ -90,6 +97,9 @@ object Account : Player.Listener {
             telegramCodes = user.optJSONObject("twoStep")?.optBoolean("telegram") == true
             discordLinked = user.optJSONObject("linked")?.optBoolean("discord") == true
             telegramLinked = user.optJSONObject("linked")?.optBoolean("telegram") == true
+            username = user.optString("username").ifEmpty { null }
+            isPrivate = user.optBoolean("private")
+            people = user.optJSONObject("people")?.let { of -> People.LISTS.associateWith { of.optInt(it) } }.orEmpty()
         }
         call("/api/stats?range=all")?.takeIf { it.first in 200..299 }?.let { streams = it.second.optInt("streams") }
         tell()
@@ -143,11 +153,14 @@ object Account : Player.Listener {
 
     fun signOut(why: String? = null) {
         val had = token
+        if (Together.active) Together.leave()
         cancel()
         if (had != null) Thread { runCatching { Http.status("$STATS/api/now-playing", """{"track":null}""", mapOf("Authorization" to "Bearer $had")) } }.start()
         prefs.edit().remove("token").remove("name").remove("avatar").apply()
         streams = 0; email = ""
         hasPassword = false; totp = false; telegramCodes = false; discordLinked = false; telegramLinked = false
+        username = null; isPrivate = false; people = emptyMap()
+        People.clear()
         message = why
         reported = ""
         tell()
@@ -184,6 +197,12 @@ object Account : Player.Listener {
 
     /** Asks the Telegram bot for a two-step code. */
     fun telegramCode(done: (String?) -> Unit) = send({ call("/api/account/security", """{"action":"telegram-send"}""") }, done) {}
+
+    /** Something asked of the service (or with a [body], done there), answered on the main thread: what it said, or what went wrong. */
+    fun ask(path: String, body: String? = null, done: (JSONObject?, String?) -> Unit) {
+        var said: JSONObject? = null
+        send({ call(path, body) }, { error -> done(said.takeIf { error == null }, error) }) { said = it }
+    }
 
     private fun send(request: () -> Pair<Int, JSONObject>?, done: (String?) -> Unit, then: (JSONObject) -> Unit) = Thread {
         val answer = request()

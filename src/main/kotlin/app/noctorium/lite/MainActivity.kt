@@ -53,7 +53,7 @@ private const val PICK_PICTURE = 7
  * Every screen of Noctorium Lite, drawn in code from Android's own views: Home, Search, Library, a playlist, and
  * Now playing over them, with the mini player and the three tabs along the bottom.
  */
-class MainActivity : Activity(), Player.Listener, Account.Watcher {
+class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watcher {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var content: FrameLayout
     private lateinit var mini: LinearLayout
@@ -71,6 +71,8 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
     private var searchState = SearchScreenState()
     private var homeAvatar: FrameLayout? = null
     private var account: AccountScreen? = null
+    private var roomCard: LinearLayout? = null
+    private var lastRoomMessage: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,14 +108,22 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
         handleShare(intent)
     }
 
-    override fun onStart() { super.onStart(); Player.listen(this); Account.watch(this); changed(); tick() }
-    override fun onStop() { Player.forget(this); Account.forget(this); main.removeCallbacksAndMessages(null); super.onStop() }
+    override fun onStart() { super.onStart(); Player.listen(this); Account.watch(this); Together.watch(this); changed(); tick() }
+    override fun onStop() { Player.forget(this); Account.forget(this); Together.forget(this); main.removeCallbacksAndMessages(null); super.onStop() }
 
     /** The account card is on Library: drawn again when signing in moves on, unless a playlist is open over it. */
     override fun accountChanged() {
         homeAvatar?.let { fillAvatar(it) }
         account?.takeIf { it.view.parent != null }?.refresh()
         if (tab == 2 && stack.isEmpty() && nowPlaying == null) selectTab(2)
+    }
+
+    /** The room's card is on Library, filled again as it changes; why something was refused is said wherever it was pressed. */
+    override fun togetherChanged() {
+        roomCard?.let { fillRoom(it) }
+        val said = Together.message
+        if (said != null && said != lastRoomMessage) toast(said)
+        lastRoomMessage = said
     }
 
     override fun changed() {
@@ -339,6 +349,7 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
         val column = column()
         column.addView(heading("Library"))
         column.addView(accountCard())
+        column.addView(roomCard(), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(10), dp(16), 0) })
         val liked = Store.liked
         column.addView(subheading("Liked songs · ${liked.size}"))
         if (liked.isEmpty()) column.addView(text("Long-press a song and choose Like to keep it here.", 14, MUTED).apply { setPadding(dp(16), 0, dp(16), dp(12)) })
@@ -358,6 +369,51 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
      * The Noctorium account: sign in with a code on the service's page -- Discord, Telegram or email -- and
      * what plays here is counted, and shown as your Discord status and Telegram bio.
      */
+    /** Listen together: making or joining a room, and, in one, its code, who is there and whose the controls are. */
+    private fun roomCard(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(CARD, 14)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        roomCard = this
+        fillRoom(this)
+    }
+
+    private var roomShown: String? = null
+
+    private fun fillRoom(card: LinearLayout) {
+        val room = Together.room
+        // Drawn again only when it would look different, so that a code being typed is not taken away.
+        val shown = listOf(Together.says, room?.code, room?.members?.map { it.name to it.host }, room?.everyone, Together.busy, Account.signedIn).toString()
+        if (card.childCount > 0 && shown == roomShown) return
+        roomShown = shown
+        card.removeAllViews()
+        fun row(vararg views: View) = card.addView(LinearLayout(this).apply {
+            setPadding(0, dp(10), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            views.forEach { addView(it, LinearLayout.LayoutParams(if (it is EditText) 0 else -2, -2, if (it is EditText) 1f else 0f).apply { rightMargin = dp(8) }) }
+        }, LinearLayout.LayoutParams(-1, -2))
+        card.addView(text("Listen together", 16, TEXT, bold = true))
+        card.addView(text(if (Account.signedIn || room != null) Together.says else "Rooms are for people with a Noctorium account. Sign in above.", 13, MUTED).apply { maxLines = 3 })
+        when {
+            room != null -> {
+                card.addView(text(room.code, 28, ACCENT, bold = true))
+                card.addView(text(room.members.joinToString { if (it.host) "${it.name} (host)" else it.name }, 14, TEXT).apply { maxLines = 3 })
+                if (Together.isHost) row(pill(if (room.everyone) "Controls: everyone" else "Controls: only you", false) { Together.everyone(!room.everyone) })
+                row(
+                    pill("Send the link", true) {
+                        runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Together.link), null)) }
+                    },
+                    pill("Leave", false) { Together.leave() },
+                )
+            }
+            Account.signedIn && !Together.busy -> {
+                val code = EditText(this).apply { hint = "Room code or link"; setTextColor(TEXT); setHintTextColor(MUTED); textSize = 15f; maxLines = 1; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS }
+                row(pill("Start a room", true) { Together.start() })
+                row(code, pill("Join", false) { Together.join(code.text.toString()) })
+            }
+        }
+    }
+
     private fun accountCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -464,13 +520,14 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
         /** Built again when what it offers changes; otherwise only the picture and name move, keeping what is typed. */
         fun refresh() {
             val state = listOf(Account.signedIn, Account.code, Account.message, Account.avatarUrl == null, Account.hasPassword,
-                Account.totp, Account.telegramCodes, Account.discordLinked, Account.telegramLinked).joinToString("|")
+                Account.totp, Account.telegramCodes, Account.discordLinked, Account.telegramLinked, Account.username, Account.isPrivate).joinToString("|")
             if (state != shown) {
                 shown = state
                 view.removeAllViews()
                 view.addView(scroll(build()))
             }
             picture?.let { fillAvatar(it) }
+            fillPeople()
             who?.text = listOf(Account.name, Account.email, "${Account.streams} listens").filter { it.isNotEmpty() }.joinToString(" · ")
         }
 
@@ -522,6 +579,9 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
                 run("Saving the name") { Account.change("name", mapOf("name" to name.text.toString().trim()), it) }
             }))))
 
+            people = null
+            Account.username?.let { column.addView(peopleSection(it)) }
+
             // The proofs a change of email or password, or deleting, asks for: the password and the two-step code.
             val password = field("Your password", type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
             val code = field("Two-step code", type = InputType.TYPE_CLASS_NUMBER)
@@ -557,6 +617,69 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher {
 
             column.addView(row(listOf(pill("Sign out", false) { Account.signOut() })).apply { setPadding(dp(16), dp(8), dp(16), dp(16)) })
             return column
+        }
+
+        // --- People: the username, who may see the profile, and finding and following others ---
+
+        private var people: LinearLayout? = null
+        private var tabs = emptyList<Pair<String, TextView>>()
+
+        private fun peopleSection(username: String): View {
+            val typed = field("Username", username)
+            val look = field("Find people by username or name")
+            val find = { People.show(look.text.toString()) }
+            look.isSingleLine = true
+            look.imeOptions = EditorInfo.IME_ACTION_SEARCH
+            look.setOnEditorActionListener { _, action, _ -> (action == EditorInfo.IME_ACTION_SEARCH).also { if (it) find() } }
+            tabs = People.LISTS.map { list -> list to (pill("", false) { look.setText(""); People.show("", list) } as TextView) }
+            people = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            People.changed = { if (view.parent != null) fillPeople() }
+            if (People.found.isEmpty() && !People.loading) People.show("")
+            return section("People",
+                typed,
+                row(listOf(
+                    pill("Save username", true) { run("Saving the username") { Account.change("username", mapOf("username" to typed.text.toString().trim()), it) } },
+                    pill(if (Account.isPrivate) "Make public" else "Make private", false) {
+                        run("Changing who sees your profile") { Account.change("privacy", mapOf("private" to "${!Account.isPrivate}"), it) }
+                    },
+                )),
+                text(if (Account.isPrivate) "Only friends see the rest of your profile. People can still find you." else "Public: everyone on Noctorium sees your profile.", 13, MUTED)
+                    .apply { maxLines = 3 },
+                look, row(listOf(pill("Find", true) { find() }) + tabs.map { it.second }), people!!)
+        }
+
+        private fun fillPeople() {
+            val into = people ?: return
+            tabs.forEach { (list, pill) ->
+                pill.text = "${list.replaceFirstChar { it.uppercase() }} ${Account.people[list] ?: 0}"
+                pill.setTextColor(if (!People.searching && People.list == list) ACCENT else TEXT)
+            }
+            into.removeAllViews()
+            People.error?.let { into.addView(text(it, 14, ERROR).apply { maxLines = 3 }) }
+            People.opened?.let { into.addView(personRow(it, true)) }
+            People.found.forEach { into.addView(personRow(it, false)) }
+            if (People.loading) into.addView(text("Loading…", 14, MUTED))
+            else if (People.found.isEmpty() && People.error == null) into.addView(text(People.nobody, 14, MUTED).apply { maxLines = 3 })
+        }
+
+        private fun personRow(person: Person, opened: Boolean): View {
+            val size = if (opened) 56 else 40
+            val line = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+            val picture = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = rounded(BG, size / 2); clipToOutline = true }
+            Images.into(picture, person.avatarUrl, dp(size))
+            line.addView(picture, LinearLayout.LayoutParams(dp(size), dp(size)))
+            val words = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+            words.addView(text(person.name, 15, TEXT, bold = true))
+            words.addView(text(person.line, 13, MUTED))
+            if (opened && person.about.isNotEmpty()) words.addView(text(person.about, 13, MUTED).apply { maxLines = 3 })
+            if (opened && person.followsYou) words.addView(text("Remove follower", 13, ERROR).apply {
+                setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener { People.act(person.username, "remove") }
+            })
+            line.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+            line.addView(pill(person.followLabel, !person.following) { People.act(person.username, if (person.following) "unfollow" else "follow") })
+            line.setOnClickListener { if (opened) People.close() else People.open(person.username) }
+            return line
         }
 
         private fun field(hint: String, value: String = "", type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this@MainActivity).apply {

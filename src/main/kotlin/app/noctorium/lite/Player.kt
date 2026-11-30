@@ -54,30 +54,36 @@ object Player {
 
     fun play(tracks: List<Track>, start: Int) {
         if (tracks.isEmpty()) return
+        // Chosen in a room, a song is the room's next, and now for whoever has the controls.
+        if (Together.active) return Together.add(tracks[start.coerceIn(0, tracks.size - 1)], now = true)
         queue = tracks.toMutableList()
         index = start.coerceIn(0, tracks.size - 1)
         load()
     }
 
     fun playNext(track: Track) {
+        if (Together.active) return Together.add(track, next = true)
         if (current == null) return play(listOf(track), 0)
         queue.add(index + 1, track)
         changed()
     }
 
     fun addToQueue(track: Track) {
+        if (Together.active) return Together.add(track)
         if (current == null) return play(listOf(track), 0)
         queue.add(track)
         changed()
     }
 
     fun jump(to: Int) {
+        if (Together.active) return Together.item(to, "jump")
         if (to !in queue.indices) return
         index = to
         load()
     }
 
     fun toggle() {
+        if (Together.active) return Together.toggle()
         val m = media
         when {
             current == null -> return
@@ -95,15 +101,41 @@ object Player {
     }
 
     fun next() {
+        if (Together.active) return Together.control("next")
         if (index + 1 < queue.size) { index++; load() } else extendThen { if (index + 1 < queue.size) { index++; load() } }
     }
 
     /** Back to the start of the song once it is a few seconds in, as every player does; before that, the song before. */
     fun previous() {
+        if (Together.active) return Together.control("previous")
         if (positionMs > 5_000 || index == 0) seek(0) else { index--; load() }
     }
 
     fun seek(ms: Int) {
+        if (Together.active) return Together.control("seek") { put("positionMs", ms) }
+        roomSeek(ms)
+    }
+
+    // --- What a room does to the player: see Together ---
+
+    /** The room's queue as this player's, without touching what plays. */
+    fun roomQueue(tracks: List<Track>, at: Int) {
+        queue = tracks.toMutableList()
+        index = at
+        changed()
+    }
+
+    fun roomStart(at: Int) {
+        index = at
+        load()
+    }
+
+    fun roomResume() {
+        val m = media ?: return
+        if (prepared && focus()) { m.start(); playing = true; changed() }
+    }
+
+    fun roomSeek(ms: Int) {
         if (prepared) media?.seekTo(ms)
         changed()
     }
@@ -139,7 +171,10 @@ object Player {
         // SoundCloud's plain MP3 when it has one. Many tracks now come only as an AAC stream Android's own player
         // cannot read, and some are locked to SoundCloud's app: those play as the same recording on YouTube Music,
         // as the full Noctorium does, rather than being skipped.
-        val soundCloud = runCatching { Api.soundCloudStream(track.id) }.getOrNull()
+        val soundCloud = runCatching {
+            // A song from another Noctorium, in a room, may be known there by its address and not by SoundCloud's number.
+            Api.soundCloudStream(if (track.id.all(Char::isDigit)) track.id else Api.link(track.sourceUrl).track?.id ?: track.id)
+        }.getOrNull()
         if (soundCloud != null && !soundCloud.contains(".m3u8")) return soundCloud to emptyMap()
         // The closest few, tried in turn: one may be a video YouTube will not play here.
         for (match in sameOnYouTubeMusic(track)) {
@@ -170,7 +205,10 @@ object Player {
             if (focus()) { it.start(); playing = true }
             changed()
         }
-        m.setOnCompletionListener { if (mine == generation) next() }
+        m.setOnCompletionListener {
+            if (mine != generation) return@setOnCompletionListener
+            if (Together.active) { playing = false; changed(); Together.ended() } else next()
+        }
         m.setOnErrorListener { _, what, extra ->
             if (mine == generation) failed("This song would not play ($what, $extra)")
             true
@@ -188,7 +226,8 @@ object Player {
         android.util.Log.w("NoctoriumLite", "Could not play ${current?.key}: $why")
         loading = false; playing = false; error = why
         changed()
-        if (index + 1 < queue.size) main.postDelayed({ if (error == why) next() }, 2_500)
+        // In a room the others may be hearing it.
+        if (!Together.active && index + 1 < queue.size) main.postDelayed({ if (error == why) next() }, 2_500)
     }
 
     /** Lines up more songs like the last one, then runs [then]. */
