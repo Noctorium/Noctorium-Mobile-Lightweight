@@ -167,7 +167,7 @@ object Player {
 
     /** Where [track]'s audio is, and the headers to fetch it with. Called off the main thread. */
     private fun address(track: Track): Pair<String, Map<String, String>> {
-        if (track.isYouTube) return YouTube.stream(track.id).let { it.url to mapOf("User-Agent" to it.userAgent) }
+        if (track.isYouTube) return YouTube.stream(track.id).let { it.url to youTubeHeaders(it.userAgent) }
         // SoundCloud's plain MP3 when it has one. Many tracks now come only as an AAC stream Android's own player
         // cannot read, and some are locked to SoundCloud's app: those play as the same recording on YouTube Music,
         // as the full Noctorium does, rather than being skipped.
@@ -178,10 +178,16 @@ object Player {
         if (soundCloud != null && !soundCloud.contains(".m3u8")) return soundCloud to emptyMap()
         // The closest few, tried in turn: one may be a video YouTube will not play here.
         for (match in sameOnYouTubeMusic(track)) {
-            runCatching { YouTube.stream(match.id) }.getOrNull()?.let { return it.url to mapOf("User-Agent" to it.userAgent) }
+            runCatching { YouTube.stream(match.id) }.getOrNull()?.let { return it.url to youTubeHeaders(it.userAgent) }
         }
         throw java.io.IOException("SoundCloud would not play this, and YouTube Music does not have it")
     }
+
+    /**
+     * With a range: YouTube sends a song asked for without one at about the speed it plays, and Android's player asks
+     * without one from the top. All of it at once, and it plays on when the network goes.
+     */
+    private fun youTubeHeaders(userAgent: String) = mapOf("User-Agent" to userAgent, "Range" to "bytes=0-")
 
     /** The same recording on YouTube Music: its title and artist searched for, the closest in length first. */
     private fun sameOnYouTubeMusic(track: Track): List<Track> {
