@@ -41,12 +41,15 @@ import android.widget.Toast
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
-private const val BG = 0xFF0B0A10.toInt()
-private const val CARD = 0xFF17151F.toInt()
-private const val TEXT = 0xFFF2EEFF.toInt()
-private const val MUTED = 0xFFA39DB5.toInt()
-private const val ACCENT = 0xFFB47CFF.toInt()
-private const val ERROR = 0xFFFF8A80.toInt()
+// The theme's colours, put on as the activity is made and left until it is made again: see wearTheme.
+private var BG = 0
+private var CARD = 0
+private var TEXT = 0
+private var MUTED = 0
+private var ACCENT = 0
+/** What is written on the accent. */
+private var ON_ACCENT = 0
+private var ERROR = 0
 private const val PICK_PICTURE = 7
 
 /**
@@ -75,9 +78,10 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
     private var lastRoomMessage: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Store.init(this)
+        wearTheme()
         super.onCreate(savedInstanceState)
         Player.init(this)
-        Store.init(this)
         Account.init(this)
         window.statusBarColor = BG
         window.navigationBarColor = CARD
@@ -100,7 +104,63 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         selectTab(0)
-        handleShare(intent)
+        // Made again for a new theme, it has already done what it was opened for.
+        if (savedInstanceState == null) handleShare(intent)
+    }
+
+    /** Takes the colours of the theme chosen, before anything is drawn in them. */
+    private fun wearTheme() {
+        val theme = Looks.theme(Store.theme)
+        BG = theme.page
+        CARD = theme.card
+        TEXT = theme.text
+        MUTED = theme.muted
+        ACCENT = Looks.accents.firstOrNull { it.first == Store.accent }?.second ?: theme.accent
+        ON_ACCENT = if (bright(ACCENT)) 0xFF0B0A10.toInt() else Color.WHITE
+        ERROR = if (theme.light) 0xFFC62828.toInt() else 0xFFFF8A80.toInt()
+        setTheme(if (theme.light) android.R.style.Theme_Material_Light_NoActionBar else android.R.style.Theme_Material_NoActionBar)
+        if (theme.light) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (if (Build.VERSION.SDK_INT >= 23) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0) or
+                (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        }
+    }
+
+    /** Whether dark writing reads on [colour] better than white does. */
+    private fun bright(colour: Int): Boolean {
+        fun part(value: Int) = (value / 255.0).let { if (it <= 0.03928) it / 12.92 else Math.pow((it + 0.055) / 1.055, 2.4) }
+        return 0.2126 * part(Color.red(colour)) + 0.7152 * part(Color.green(colour)) + 0.0722 * part(Color.blue(colour)) > 0.18
+    }
+
+    /** The themes and the accents, each shown in its own colours; choosing one draws everything again in it. */
+    private fun appearanceScreen(): View {
+        fun choose(change: () -> Unit) { change(); recreate() }
+        val column = column()
+        column.addView(heading("Appearance"))
+        column.addView(subheading("Accent"))
+        for ((name, colour) in Looks.accents) {
+            val on = Store.accent.ifEmpty { Looks.accents[0].first } == name
+            column.addView(swatchRow(name, BG, colour ?: Looks.theme(Store.theme).accent, TEXT, on) { choose { Store.accent = if (colour == null) "" else name } })
+        }
+        column.addView(subheading("Theme"))
+        for (theme in Looks.themes) {
+            column.addView(swatchRow(theme.name, theme.page, theme.accent, theme.text, theme.key == Store.theme) { choose { Store.theme = theme.key } })
+        }
+        return scroll(column)
+    }
+
+    private fun swatchRow(name: String, page: Int, accent: Int, ink: Int, on: Boolean, choose: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(page, 14).apply { setStroke(dp(if (on) 2 else 1), if (on) ACCENT else CARD) }
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        addView(View(context).apply { background = rounded(accent, 9) }, LinearLayout.LayoutParams(dp(18), dp(18)))
+        addView(text(name, 15, ink, bold = on).apply { setPadding(dp(12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (on) addView(text("\u2713", 16, accent, bold = true))
+        contentDescription = if (on) "$name, chosen" else name
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { if (!on) choose() }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -234,6 +294,7 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
                 PopupMenu(this@MainActivity, picture).apply {
                     menu.add("Account").setOnMenuItemClickListener { openAccount(); true }
                     menu.add("Stats").setOnMenuItemClickListener { push(StatsScreen().view); true }
+                    menu.add("Appearance").setOnMenuItemClickListener { push(appearanceScreen()); true }
                 }.show()
             }
         }
@@ -302,14 +363,14 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
             }
         }
         names.forEach { (mode, label) ->
-            val chip = text(label, 13, if (Store.searchMode == mode) BG else TEXT, bold = true).apply {
+            val chip = text(label, 13, if (Store.searchMode == mode) ON_ACCENT else TEXT, bold = true).apply {
                 setPadding(dp(12), dp(6), dp(12), dp(6))
                 background = rounded(if (Store.searchMode == mode) ACCENT else CARD, 14)
                 setOnClickListener {
                     Store.searchMode = mode
                     for (k in 0 until modes.childCount) (modes.getChildAt(k) as TextView).let { c ->
                         val on = names[k].first == mode
-                        c.setTextColor(if (on) BG else TEXT); c.background = rounded(if (on) ACCENT else CARD, 14)
+                        c.setTextColor(if (on) ON_ACCENT else TEXT); c.background = rounded(if (on) ACCENT else CARD, 14)
                     }
                     run()
                 }
@@ -453,7 +514,7 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
         }
     }
 
-    private fun pill(label: String, filled: Boolean, onClick: () -> Unit) = text(label, 14, if (filled) BG else TEXT, bold = true).apply {
+    private fun pill(label: String, filled: Boolean, onClick: () -> Unit) = text(label, 14, if (filled) ON_ACCENT else TEXT, bold = true).apply {
         setPadding(dp(16), dp(9), dp(16), dp(9))
         background = rounded(if (filled) ACCENT else BG, 18)
         setOnClickListener { onClick() }
@@ -912,7 +973,7 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
 
     private fun actionRow(play: () -> Unit, shuffle: () -> Unit): View {
         val row = LinearLayout(this).apply { setPadding(dp(16), dp(4), dp(16), dp(8)) }
-        fun button(label: String, filled: Boolean, onClick: () -> Unit) = text(label, 14, if (filled) BG else TEXT, bold = true).apply {
+        fun button(label: String, filled: Boolean, onClick: () -> Unit) = text(label, 14, if (filled) ON_ACCENT else TEXT, bold = true).apply {
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = rounded(if (filled) ACCENT else CARD, 20)
             setOnClickListener { onClick() }
@@ -970,7 +1031,7 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
 
     private fun iconButton(icon: Int, sizeDp: Int = 44, onClick: () -> Unit) = ImageButton(this).apply {
         setImageResource(icon)
-        imageTintList = ColorStateList.valueOf(if (sizeDp >= 64) BG else TEXT)
+        imageTintList = ColorStateList.valueOf(if (sizeDp >= 64) ON_ACCENT else TEXT)
         background = if (sizeDp >= 64) rounded(ACCENT, sizeDp / 2) else rounded(Color.TRANSPARENT, 0)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         setPadding(dp(10), dp(10), dp(10), dp(10))

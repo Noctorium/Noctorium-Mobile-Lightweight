@@ -49,6 +49,14 @@ object Store {
         write("recent", all.take(30))
     }
 
+    /** The theme's key, and the accent's name over it; none is Lite's own. */
+    var theme: String
+        get() = prefs.getString("theme", "") ?: ""
+        set(value) = prefs.edit().putString("theme", value).apply()
+    var accent: String
+        get() = prefs.getString("accent", "") ?: ""
+        set(value) = prefs.edit().putString("accent", value).apply()
+
     var searchMode: String
         get() = prefs.getString("searchMode", "HYBRID") ?: "HYBRID"
         set(value) = prefs.edit().putString("searchMode", value).apply()
