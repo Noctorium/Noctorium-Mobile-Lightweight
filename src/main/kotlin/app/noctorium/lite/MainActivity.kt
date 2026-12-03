@@ -146,6 +146,12 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
         for (theme in Looks.themes) {
             column.addView(swatchRow(theme.name, theme.page, theme.accent, theme.text, theme.key == Store.theme) { choose { Store.theme = theme.key } })
         }
+        // Here, as Lite's one page of choices: songs kept as they play, on Wi-Fi, to play again with no signal.
+        column.addView(subheading("Song cache"))
+        column.addView(swatchRow("Keep songs as they play, on Wi-Fi", BG, ACCENT, TEXT, SongCache.on) { choose { SongCache.on = true } })
+        column.addView(swatchRow("Don't keep songs", BG, ACCENT, TEXT, !SongCache.on) { choose { SongCache.on = false } })
+        val kept = SongCache.bytes() / (1024 * 1024)
+        column.addView(swatchRow("Empty the cache ($kept MB of ${SongCache.MAX_BYTES / (1024 * 1024)} MB)", BG, ERROR, TEXT, false) { choose { SongCache.clear() } })
         return scroll(column)
     }
 

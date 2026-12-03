@@ -42,7 +42,10 @@ object Player {
     private var generation = 0
 
     fun init(context: Context) {
-        if (!::app.isInitialized) app = context.applicationContext
+        if (!::app.isInitialized) {
+            app = context.applicationContext
+            SongCache.init(app)
+        }
     }
 
     fun listen(l: Listener) { listeners += l }
@@ -167,6 +170,8 @@ object Player {
 
     /** Where [track]'s audio is, and the headers to fetch it with. Called off the main thread. */
     private fun address(track: Track): Pair<String, Map<String, String>> {
+        // Kept when it last played: no lookup, no network.
+        SongCache.file(track)?.let { return Uri.fromFile(it).toString() to emptyMap() }
         if (track.isYouTube) return YouTube.stream(track.id).let { it.url to youTubeHeaders(it.userAgent) }
         // SoundCloud's plain MP3 when it has one. Many tracks now come only as an AAC stream Android's own player
         // cannot read, and some are locked to SoundCloud's app: those play as the same recording on YouTube Music,
@@ -222,6 +227,7 @@ object Player {
         try {
             m.setDataSource(app, Uri.parse(url), headers)
             m.prepareAsync()
+            current?.let { SongCache.keep(it, url, headers) }
         } catch (e: Exception) {
             failed(e.message ?: "This song would not play")
         }

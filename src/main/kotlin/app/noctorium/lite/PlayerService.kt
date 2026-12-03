@@ -81,6 +81,7 @@ class PlayerService : Service(), Player.Listener {
     override fun changed() = show()
 
     private fun show() {
+        LiteWidget.update(this)
         val track = Player.current ?: return
         val state = when {
             Player.loading -> PlaybackState.STATE_BUFFERING
