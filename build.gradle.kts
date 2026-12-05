@@ -22,7 +22,7 @@ val latestReleaseTag: String? = runCatching {
 
 val appVersion: String = (findProperty("appVersion") as String?)?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() }
     ?: latestReleaseTag?.removePrefix("v")
-    ?: "0.55.0"
+    ?: "0.55.1"
 
 android {
     namespace = "app.noctorium.lite"
