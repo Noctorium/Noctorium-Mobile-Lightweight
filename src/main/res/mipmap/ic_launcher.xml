@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 8, which has no adaptive icons: the artwork layer itself, rather than a second copy of it (Lite stays small). -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@mipmap/ic_launcher_foreground" />

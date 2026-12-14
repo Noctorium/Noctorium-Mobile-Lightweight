@@ -152,6 +152,22 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
         column.addView(swatchRow("Don't keep songs", BG, ACCENT, TEXT, !SongCache.on) { choose { SongCache.on = false } })
         val kept = SongCache.bytes() / (1024 * 1024)
         column.addView(swatchRow("Empty the cache ($kept MB of ${SongCache.MAX_BYTES / (1024 * 1024)} MB)", BG, ERROR, TEXT, false) { choose { SongCache.clear() } })
+        // The home screen's icon: one launcher entry per icon (the manifest's aliases), exactly one switched on.
+        column.addView(subheading("App icon"))
+        val classicIcon = android.content.ComponentName(this, "app.noctorium.lite.IconClassic")
+        val newIcon = android.content.ComponentName(this, "app.noctorium.lite.IconNew")
+        val classic = packageManager.getComponentEnabledSetting(classicIcon) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        fun useIcon(useClassic: Boolean) {
+            for ((name, on) in listOf(newIcon to !useClassic, classicIcon to useClassic)) {
+                packageManager.setComponentEnabledSetting(
+                    name,
+                    if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+        }
+        column.addView(swatchRow("New: the purple drawing", BG, ACCENT, TEXT, !classic) { choose { useIcon(false) } })
+        column.addView(swatchRow("Classic: the winged picture", BG, ACCENT, TEXT, classic) { choose { useIcon(true) } })
         return scroll(column)
     }
 
