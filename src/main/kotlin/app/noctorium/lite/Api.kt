@@ -29,7 +29,7 @@ data class Track(
             provider = o.optString("provider"),
             id = o.optString("id"),
             title = o.optString("title"),
-            artist = o.optString("artistLine").ifEmpty {
+            artist = o.optString("artistLine").ifEmpty { o.optString("artist") }.ifEmpty {
                 o.optJSONArray("artists")?.let { a -> (0 until a.length()).joinToString { a.getJSONObject(it).optString("name") } }.orEmpty()
             },
             artworkUrl = o.optString("artworkUrl").ifEmpty { null },
@@ -119,14 +119,14 @@ object Api {
 /** The one HTTP helper: Android's own HttpURLConnection, with timeouts. */
 object Http {
     /** One request: its status and its body, error or not. */
-    private fun exchange(url: String, body: ByteArray?, headers: Map<String, String>): Pair<Int, String> {
+    private fun exchange(url: String, body: ByteArray?, headers: Map<String, String>, method: String = "POST"): Pair<Int, String> {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 30_000
             headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
             if (body != null) {
-                connection.requestMethod = "POST"
+                connection.requestMethod = method
                 connection.doOutput = true
                 if ("Content-Type" !in headers) connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { it.write(body) }
@@ -149,8 +149,8 @@ object Http {
     fun status(url: String, body: String? = null, headers: Map<String, String> = emptyMap()) = send(url, body?.toByteArray(), headers)
 
     /** [status] with any body, such as a picture: JSON unless [headers] say otherwise. */
-    fun send(url: String, body: ByteArray?, headers: Map<String, String>): Pair<Int, JSONObject> {
-        val (code, text) = exchange(url, body, headers)
+    fun send(url: String, body: ByteArray?, headers: Map<String, String>, method: String = "POST"): Pair<Int, JSONObject> {
+        val (code, text) = exchange(url, body, headers, method)
         return code to (runCatching { JSONObject(text) }.getOrNull() ?: JSONObject())
     }
 }

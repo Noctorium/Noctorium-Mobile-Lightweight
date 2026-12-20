@@ -75,11 +75,11 @@ object Account : Player.Listener {
     private fun tell() = main.post { watchers.toList().forEach { it.accountChanged() } }
 
     /** One call to the service: its status and what it said, or null when it could not be reached. */
-    private fun call(path: String, body: String? = null, jpeg: ByteArray? = null): Pair<Int, JSONObject>? = runCatching {
+    private fun call(path: String, body: String? = null, jpeg: ByteArray? = null, method: String = "POST"): Pair<Int, JSONObject>? = runCatching {
         val headers = mutableMapOf("Accept" to "application/json")
         token?.let { headers["Authorization"] = "Bearer $it" }
         if (jpeg != null) headers["Content-Type"] = "image/jpeg"
-        Http.send("${serverFor(path)}$path", jpeg ?: body?.toByteArray(), headers)
+        Http.send("${serverFor(path)}$path", jpeg ?: body?.toByteArray(), headers, method)
     }.getOrNull()
 
     fun refresh() = Thread {
@@ -102,6 +102,11 @@ object Account : Player.Listener {
             people = user.optJSONObject("people")?.let { of -> People.LISTS.associateWith { of.optInt(it) } }.orEmpty()
         }
         call("/api/stats?range=all")?.takeIf { it.first in 200..299 }?.let { streams = it.second.optInt("streams") }
+        // Home's Jump back in, the same as on every other device signed in.
+        call("/api/account/recent")?.takeIf { it.first in 200..299 }?.second?.optJSONArray("songs")?.let { songs ->
+            val list = (0 until songs.length()).map { Track.from(songs.getJSONObject(it)) }.filter { it.id.isNotEmpty() && it.sourceUrl.isNotEmpty() }
+            main.post { Store.tookFromAccount(list) }
+        }
         tell()
     }.start()
 
@@ -251,7 +256,15 @@ object Account : Player.Listener {
             .put("title", track.title).put("artist", track.artist).put("msPlayed", heardMs)
             .put("playedAt", iso(startedAt))
         val body = JSONObject().put("plays", org.json.JSONArray().put(play)).toString()
-        Thread { if ((call("/api/plays", body)?.first ?: 0) in 200..299) refresh() }.start()
+        // A song that counts as a listen goes to the account's Jump back in too.
+        val song = JSONObject().put("provider", track.provider).put("id", track.id).put("title", track.title).put("artist", track.artist)
+            .put("artworkUrl", track.artworkUrl).put("sourceUrl", track.sourceUrl).put("playedAt", iso(startedAt))
+        if (track.durationMs > 0) song.put("durationMs", track.durationMs)
+        val recent = JSONObject().put("songs", org.json.JSONArray().put(song)).toString()
+        Thread {
+            call("/api/account/recent", recent, method = "PUT")
+            if ((call("/api/plays", body)?.first ?: 0) in 200..299) refresh()
+        }.start()
     }
 
     /** A listen that meets Last.fm's rule, scrobbled by the service to the Last.fm and ListenBrainz linked to the account. */

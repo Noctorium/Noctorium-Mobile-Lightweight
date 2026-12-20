@@ -49,6 +49,13 @@ object Store {
         write("recent", all.take(30))
     }
 
+    /** The account's Jump back in first, the newest across every device, each song as this phone knows it where it does; then this phone's own. */
+    fun tookFromAccount(songs: List<Track>) {
+        val own = read("recent")
+        val known = own.associateBy { it.key }
+        write("recent", (songs.map { known[it.key] ?: it } + own).distinctBy { it.key }.take(30))
+    }
+
     /** The theme's key, and the accent's name over it; none is Lite's own. */
     var theme: String
         get() = prefs.getString("theme", "") ?: ""
