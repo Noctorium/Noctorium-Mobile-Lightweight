@@ -168,6 +168,14 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
         }
         column.addView(swatchRow("New: the purple drawing", BG, ACCENT, TEXT, !classic) { choose { useIcon(false) } })
         column.addView(swatchRow("Classic: the winged picture", BG, ACCENT, TEXT, classic) { choose { useIcon(true) } })
+        // Other sites' links: Android 12 and later open them here only once allowed on the app's Open by default page.
+        column.addView(subheading("Open music links in Noctorium Lite"))
+        column.addView(text("YouTube, YouTube Music and SoundCloud links tapped in a chat or a browser can open here and play. Android only allows it once you turn on Open supported links and tick the addresses.", 14, MUTED).apply { setPadding(dp(16), 0, dp(16), dp(8)) })
+        column.addView(swatchRow("Open by default", BG, ACCENT, TEXT, false) {
+            val page = if (Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            runCatching { startActivity(Intent(page, Uri.parse("package:$packageName"))) }
+                .recoverCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        })
         return scroll(column)
     }
 
@@ -421,6 +429,7 @@ class MainActivity : Activity(), Player.Listener, Account.Watcher, Together.Watc
     }
 
     private fun handleShare(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) { intent.dataString?.let { openLink(it) }; return } // a link tapped anywhere
         if (intent?.action != Intent.ACTION_SEND) return
         val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         Regex("""https?://\S+""").find(shared)?.value?.let { openLink(it) }
